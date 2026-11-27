@@ -1,0 +1,77 @@
+name: Validate Frontend Design Skill
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate SKILL.md structure, links, and hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1. Required root & reference files
+          for file in README.md LICENSE SKILL.md DESIGN-DNA-REPORT.md CONTRIBUTING.md \
+            references/visual-design-system.md \
+            references/typography-system.md \
+            references/layout-and-spacing.md \
+            references/animation-and-motion.md \
+            references/component-patterns.md \
+            references/interaction-guidelines.md \
+            references/responsive-design.md \
+            references/frontend-implementation.md \
+            references/design-quality-checklist.md; do
+            if [ ! -s "$file" ]; then
+              echo "Missing or empty required file: $file"
+              exit 1
+            fi
+          done
+
+          # 2. Validate YAML frontmatter in SKILL.md
+          head -n 1 SKILL.md | grep -qx -- "---"
+          grep -Eq "^name:\s*frontend-design\s*$" SKILL.md
+          grep -Eq "^description:\s*.+" SKILL.md
+
+          # 3. Verify all relative markdown links in SKILL.md and README.md exist
+          python3 - <<'PY'
+          import os, re, sys
+
+          errors = []
+          for doc in ["SKILL.md", "README.md"]:
+              with open(doc, "r", encoding="utf-8") as f:
+                  text = f.read()
+              for match in re.finditer(r"\[[^\]]+\]\(([^)#]+)", text):
+                  target = match.group(1).strip()
+                  if target.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  if not os.path.exists(target):
+                      errors.append(f"{doc}: broken link -> {target}")
+
+          # 4. Check for accidental local absolute paths
+          abs_pattern = re.compile(r"(C:\\\\|C:/|/Users/|/home/)", re.IGNORECASE)
+          for root, _, files in os.walk("."):
+              if ".git" in root:
+                  continue
+              for name in files:
+                  if not name.endswith((".md", ".yml", ".yaml")):
+                      continue
+                  path = os.path.join(root, name)
+                  if path.endswith("README.md") or path.endswith("CONTRIBUTING.md") or path.endswith("validate-skill.yml"):
+                      continue
+                  with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                      content = f.read()
+                  if abs_pattern.search(content):
+                      errors.append(f"{path}: contains local absolute path")
+
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+          print("Skill validation passed cleanly.")
+          PY
